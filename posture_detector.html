@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MediaPipe Posture Detection Test</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background: #1a1a1a;
+            color: white;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        .video-container {
+            display: flex;
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+
+        video,
+        canvas {
+            border: 2px solid #333;
+            border-radius: 8px;
+        }
+
+        .controls {
+            background: #2a2a2a;
+            padding: 20px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+        }
+
+        .status {
+            background: #2a2a2a;
+            padding: 20px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+        }
+
+        .good-posture {
+            background: #1a4a1a;
+            border: 2px solid #4a8a4a;
+        }
+
+        .bad-posture {
+            background: #4a1a1a;
+            border: 2px solid #8a4a4a;
+        }
+
+        button {
+            background: #4a8a4a;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 4px;
+            cursor: pointer;
+            margin: 5px;
+        }
+
+        button:hover {
+            background: #5a9a5a;
+        }
+
+        button:disabled {
+            background: #666;
+            cursor: not-allowed;
+        }
+
+        .slider-container {
+            margin: 10px 0;
+        }
+
+        .slider-container label {
+            display: block;
+            margin-bottom: 5px;
+        }
+
+        input[type="range"] {
+            width: 200px;
+        }
+
+        .metrics {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 10px;
+            margin-top: 10px;
+        }
+
+        .metric {
+            background: #333;
+            padding: 10px;
+            border-radius: 4px;
+        }
+
+        .alert {
+            background: #8a4a4a;
+            color: white;
+            padding: 15px;
+            border-radius: 8px;
+            margin: 10px 0;
+            display: none;
+        }
+
+        .alert.show {
+            display: block;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <h1>🏥 MediaPipe Posture Detection Test</h1>
+        <p>This tool helps you test and tweak posture detection settings using MediaPipe.</p>
+
+        <div class="controls">
+            <h3>Controls</h3>
+            <button id="startBtn">Start Camera</button>
+            <button id="stopBtn" disabled>Stop Camera</button>
+            <button id="calibrateBtn" disabled>Calibrate Good Posture</button>
+
+            <div id="calibrationStatus"
+                style="margin-top: 10px; padding: 10px; background: #333; border-radius: 4px; display: none;">
+                <strong>📏 Calibration Status:</strong>
+                <div id="calibrationInfo">Not calibrated - using default thresholds</div>
+            </div>
+
+            <div class="slider-container">
+                <label for="headThreshold">Head Forward Threshold: <span id="headThresholdValue">15</span>°</label>
+                <input type="range" id="headThreshold" min="5" max="30" value="15">
+            </div>
+
+            <div class="slider-container">
+                <label for="neckThreshold">Neck Angle Threshold: <span id="neckThresholdValue">20</span>°</label>
+                <input type="range" id="neckThreshold" min="10" max="40" value="20">
+            </div>
+
+            <div class="slider-container">
+                <label for="shoulderThreshold">Shoulder Alignment Threshold: <span
+                        id="shoulderThresholdValue">10</span>°</label>
+                <input type="range" id="shoulderThreshold" min="5" max="25" value="10">
+            </div>
+
+            <div class="slider-container">
+                <label for="alertDelay">Alert Delay: <span id="alertDelayValue">3</span> seconds</label>
+                <input type="range" id="alertDelay" min="1" max="10" value="3">
+            </div>
+        </div>
+
+        <div class="video-container">
+            <div>
+                <h3>Camera Feed</h3>
+                <video id="inputVideo" width="320" height="240" autoplay muted></video>
+            </div>
+            <div>
+                <h3>Pose Detection</h3>
+                <canvas id="outputCanvas" width="320" height="240"></canvas>
+            </div>
+        </div>
+
+        <div id="status" class="status">
+            <h3>Posture Status: <span id="postureStatus">Not Started</span></h3>
+            <div class="metrics">
+                <div class="metric">
+                    <strong>Head Forward Angle:</strong>
+                    <div id="headAngle">--°</div>
+                </div>
+                <div class="metric">
+                    <strong>Neck Angle:</strong>
+                    <div id="neckAngle">--°</div>
+                </div>
+                <div class="metric">
+                    <strong>Shoulder Alignment:</strong>
+                    <div id="shoulderAlignment">--°</div>
+                </div>
+                <div class="metric">
+                    <strong>Confidence:</strong>
+                    <div id="confidence">--%</div>
+                </div>
+            </div>
+        </div>
+
+        <div id="alert" class="alert">
+            <strong>⚠️ Posture Alert!</strong>
+            <div id="alertMessage">Please correct your posture!</div>
+        </div>
+
+        <div class="controls">
+            <h3>Debug Info</h3>
+            <div id="debugInfo">
+                <p>Landmarks detected: <span id="landmarkCount">0</span></p>
+                <p>Processing FPS: <span id="processingFPS">0</span></p>
+                <p>Last alert: <span id="lastAlert">Never</span></p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        class PostureDetector {
+            constructor() {
+                this.pose = null;
+                this.camera = null;
+                this.isRunning = false;
+                this.lastPostureViolation = null;
+                this.alertTimeout = null;
+                this.frameCount = 0;
+                this.lastFPSUpdate = Date.now();
+                this.calibratedPosture = null;
+                this.isCalibrated = false;
+
+                // Default thresholds (used when not calibrated)
+                this.defaultThresholds = {
+                    headAngle: 15,
+                    neckAngle: 20,
+                    shoulderAlignment: 10,
+                    alertDelay: 3000 // milliseconds
+                };
+
+                // Current thresholds (will be updated after calibration)
+                this.thresholds = { ...this.defaultThresholds };
+
+                // Tolerance ranges for calibrated posture (degrees)
+                this.tolerances = {
+                    headAngle: 8,      // ±8 degrees from calibrated position
+                    neckAngle: 10,     // ±10 degrees from calibrated position
+                    shoulderAlignment: 6 // ±6 degrees from calibrated position
+                };
+
+                this.initializeElements();
+                this.setupEventListeners();
+                this.initializeMediaPipe();
+            }
+
+            initializeElements() {
+                this.elements = {
+                    startBtn: document.getElementById('startBtn'),
+                    stopBtn: document.getElementById('stopBtn'),
+                    calibrateBtn: document.getElementById('calibrateBtn'),
+                    inputVideo: document.getElementById('inputVideo'),
+                    outputCanvas: document.getElementById('outputCanvas'),
+                    status: document.getElementById('status'),
+                    postureStatus: document.getElementById('postureStatus'),
+                    alert: document.getElementById('alert'),
+                    alertMessage: document.getElementById('alertMessage'),
+                    headAngle: document.getElementById('headAngle'),
+                    neckAngle: document.getElementById('neckAngle'),
+                    shoulderAlignment: document.getElementById('shoulderAlignment'),
+                    confidence: document.getElementById('confidence'),
+                    landmarkCount: document.getElementById('landmarkCount'),
+                    processingFPS: document.getElementById('processingFPS'),
+                    lastAlert: document.getElementById('lastAlert'),
+                    calibrationStatus: document.getElementById('calibrationStatus'),
+                    calibrationInfo: document.getElementById('calibrationInfo')
+                };
+
+                this.canvasCtx = this.elements.outputCanvas.getContext('2d');
+            }
+
+            setupEventListeners() {
+                this.elements.startBtn.addEventListener('click', () => this.startCamera());
+                this.elements.stopBtn.addEventListener('click', () => this.stopCamera());
+                this.elements.calibrateBtn.addEventListener('click', () => this.calibratePosture());
+
+                // Threshold sliders
+                const sliders = ['headThreshold', 'neckThreshold', 'shoulderThreshold', 'alertDelay'];
+                sliders.forEach(slider => {
+                    const element = document.getElementById(slider);
+                    const valueElement = document.getElementById(slider + 'Value');
+
+                    element.addEventListener('input', (e) => {
+                        const value = parseInt(e.target.value);
+                        valueElement.textContent = slider === 'alertDelay' ? value : value + '°';
+
+                        if (slider === 'alertDelay') {
+                            this.thresholds.alertDelay = value * 1000; // Convert to milliseconds
+                        } else {
+                            this.thresholds[slider.replace('Threshold', 'Angle')] = value;
+                        }
+                    });
+                });
+            }
+
+            async initializeMediaPipe() {
+                this.pose = new Pose({
+                    locateFile: (file) => {
+                        return `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`;
+                    }
+                });
+
+                this.pose.setOptions({
+                    modelComplexity: 1,
+                    smoothLandmarks: true,
+                    enableSegmentation: false,
+                    smoothSegmentation: false,
+                    minDetectionConfidence: 0.5,
+                    minTrackingConfidence: 0.5
+                });
+
+                this.pose.onResults((results) => this.onResults(results));
+                console.log('MediaPipe Pose initialized');
+            }
+
+            async startCamera() {
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({
+                        video: { width: 320, height: 240 }
+                    });
+
+                    this.elements.inputVideo.srcObject = stream;
+
+                    this.camera = new Camera(this.elements.inputVideo, {
+                        onFrame: async () => {
+                            if (this.pose) {
+                                await this.pose.send({ image: this.elements.inputVideo });
+                            }
+                        },
+                        width: 320,
+                        height: 240
+                    });
+
+                    this.camera.start();
+                    this.isRunning = true;
+
+                    this.elements.startBtn.disabled = true;
+                    this.elements.stopBtn.disabled = false;
+                    this.elements.calibrateBtn.disabled = false;
+                    this.elements.postureStatus.textContent = 'Running';
+                    this.elements.calibrationStatus.style.display = 'block';
+                    this.updateCalibrationDisplay();
+
+                    console.log('Camera started successfully');
+                } catch (error) {
+                    console.error('Failed to start camera:', error);
+                    alert('Failed to access camera. Please ensure camera permissions are granted.');
+                }
+            }
+
+            stopCamera() {
+                if (this.camera) {
+                    this.camera.stop();
+                }
+
+                if (this.elements.inputVideo.srcObject) {
+                    const tracks = this.elements.inputVideo.srcObject.getTracks();
+                    tracks.forEach(track => track.stop());
+                }
+
+                this.isRunning = false;
+                this.elements.startBtn.disabled = false;
+                this.elements.stopBtn.disabled = true;
+                this.elements.calibrateBtn.disabled = true;
+                this.elements.postureStatus.textContent = 'Stopped';
+                this.elements.calibrationStatus.style.display = 'none';
+
+                // Clear canvas
+                this.canvasCtx.clearRect(0, 0, this.elements.outputCanvas.width, this.elements.outputCanvas.height);
+
+                console.log('Camera stopped');
+            }
+
+            calibratePosture() {
+                if (this.lastPostureData && this.lastPostureData.confidence > 70) {
+                    // Store the current posture as the baseline
+                    this.calibratedPosture = {
+                        headForwardAngle: this.lastPostureData.headForwardAngle,
+                        neckAngle: this.lastPostureData.neckAngle,
+                        shoulderAlignment: this.lastPostureData.shoulderAlignment,
+                        timestamp: Date.now()
+                    };
+
+                    // Update thresholds based on calibrated posture with tolerance
+                    this.thresholds = {
+                        headAngle: this.calibratedPosture.headForwardAngle + this.tolerances.headAngle,
+                        neckAngle: this.calibratedPosture.neckAngle + this.tolerances.neckAngle,
+                        shoulderAlignment: this.calibratedPosture.shoulderAlignment + this.tolerances.shoulderAlignment,
+                        alertDelay: this.defaultThresholds.alertDelay
+                    };
+
+                    this.isCalibrated = true;
+
+                    // Update UI to show calibrated values
+                    this.updateCalibrationDisplay();
+
+                    alert(`Good posture calibrated! 
+Baseline angles:
+• Head: ${this.calibratedPosture.headForwardAngle.toFixed(1)}° (±${this.tolerances.headAngle}°)
+• Neck: ${this.calibratedPosture.neckAngle.toFixed(1)}° (±${this.tolerances.neckAngle}°)
+• Shoulders: ${this.calibratedPosture.shoulderAlignment.toFixed(1)}° (±${this.tolerances.shoulderAlignment}°)`);
+
+                    console.log('Calibrated posture:', this.calibratedPosture);
+                    console.log('Updated thresholds:', this.thresholds);
+                } else {
+                    const confidence = this.lastPostureData ? this.lastPostureData.confidence.toFixed(1) : 'N/A';
+                    alert(`Cannot calibrate: ${!this.lastPostureData ? 'No posture detected' : `Low confidence (${confidence}%)`}. Please ensure you are clearly visible in the camera and try again.`);
+                }
+            }
+
+            onResults(results) {
+                // Update FPS counter
+                this.frameCount++;
+                const now = Date.now();
+                if (now - this.lastFPSUpdate > 1000) {
+                    this.elements.processingFPS.textContent = this.frameCount.toFixed(1);
+                    this.frameCount = 0;
+                    this.lastFPSUpdate = now;
+                }
+
+                // Clear canvas
+                this.canvasCtx.save();
+                this.canvasCtx.clearRect(0, 0, this.elements.outputCanvas.width, this.elements.outputCanvas.height);
+
+                // Draw the image
+                this.canvasCtx.drawImage(results.image, 0, 0, this.elements.outputCanvas.width, this.elements.outputCanvas.height);
+
+                if (results.poseLandmarks) {
+                    this.elements.landmarkCount.textContent = results.poseLandmarks.length;
+
+                    // Draw pose landmarks
+                    drawConnectors(this.canvasCtx, results.poseLandmarks, POSE_CONNECTIONS, { color: '#00FF00', lineWidth: 2 });
+                    drawLandmarks(this.canvasCtx, results.poseLandmarks, { color: '#FF0000', lineWidth: 1 });
+
+                    // Analyze posture
+                    const postureData = this.analyzePosture(results.poseLandmarks);
+                    this.updateUI(postureData);
+                    this.checkPostureViolation(postureData);
+                } else {
+                    this.elements.landmarkCount.textContent = '0';
+                    this.resetUI();
+                }
+
+                this.canvasCtx.restore();
+            }
+
+            analyzePosture(landmarks) {
+                // Key landmark indices for MediaPipe Pose
+                const NOSE = 0;
+                const LEFT_EAR = 7;
+                const RIGHT_EAR = 8;
+                const LEFT_SHOULDER = 11;
+                const RIGHT_SHOULDER = 12;
+
+                if (landmarks.length <= Math.max(NOSE, LEFT_EAR, RIGHT_EAR, LEFT_SHOULDER, RIGHT_SHOULDER)) {
+                    return null;
+                }
+
+                const nose = landmarks[NOSE];
+                const leftEar = landmarks[LEFT_EAR];
+                const rightEar = landmarks[RIGHT_EAR];
+                const leftShoulder = landmarks[LEFT_SHOULDER];
+                const rightShoulder = landmarks[RIGHT_SHOULDER];
+
+                // Calculate head forward angle
+                const avgEarY = (leftEar.y + rightEar.y) / 2;
+                const headForwardAngle = Math.abs(nose.y - avgEarY) * 100; // Simplified calculation
+
+                // Calculate neck angle
+                const avgShoulderY = (leftShoulder.y + rightShoulder.y) / 2;
+                const neckAngle = Math.abs(avgEarY - avgShoulderY) * 100;
+
+                // Calculate shoulder alignment
+                const shoulderAlignment = Math.abs(leftShoulder.y - rightShoulder.y) * 100;
+
+                // Calculate confidence
+                const confidence = Math.min(
+                    nose.visibility,
+                    leftEar.visibility,
+                    rightEar.visibility,
+                    leftShoulder.visibility,
+                    rightShoulder.visibility
+                ) * 100;
+
+                // Determine if posture is good
+                let isGoodPosture;
+
+                if (this.isCalibrated && this.calibratedPosture) {
+                    // Use calibrated baseline with tolerance ranges
+                    const headDiff = Math.abs(headForwardAngle - this.calibratedPosture.headForwardAngle);
+                    const neckDiff = Math.abs(neckAngle - this.calibratedPosture.neckAngle);
+                    const shoulderDiff = Math.abs(shoulderAlignment - this.calibratedPosture.shoulderAlignment);
+
+                    isGoodPosture = (
+                        headDiff <= this.tolerances.headAngle &&
+                        neckDiff <= this.tolerances.neckAngle &&
+                        shoulderDiff <= this.tolerances.shoulderAlignment
+                    );
+                } else {
+                    // Use default thresholds
+                    isGoodPosture = (
+                        headForwardAngle <= this.thresholds.headAngle &&
+                        neckAngle <= this.thresholds.neckAngle &&
+                        shoulderAlignment <= this.thresholds.shoulderAlignment
+                    );
+                }
+
+                this.lastPostureData = {
+                    headForwardAngle,
+                    neckAngle,
+                    shoulderAlignment,
+                    confidence,
+                    isGoodPosture,
+                    timestamp: Date.now()
+                };
+
+                return this.lastPostureData;
+            }
+
+            updateUI(postureData) {
+                if (!postureData) {
+                    this.resetUI();
+                    return;
+                }
+
+                // Show current angles with deviation from baseline if calibrated
+                if (this.isCalibrated && this.calibratedPosture) {
+                    const headDiff = postureData.headForwardAngle - this.calibratedPosture.headForwardAngle;
+                    const neckDiff = postureData.neckAngle - this.calibratedPosture.neckAngle;
+                    const shoulderDiff = postureData.shoulderAlignment - this.calibratedPosture.shoulderAlignment;
+
+                    this.elements.headAngle.innerHTML = `${postureData.headForwardAngle.toFixed(1)}° <small>(${headDiff >= 0 ? '+' : ''}${headDiff.toFixed(1)}°)</small>`;
+                    this.elements.neckAngle.innerHTML = `${postureData.neckAngle.toFixed(1)}° <small>(${neckDiff >= 0 ? '+' : ''}${neckDiff.toFixed(1)}°)</small>`;
+                    this.elements.shoulderAlignment.innerHTML = `${postureData.shoulderAlignment.toFixed(1)}° <small>(${shoulderDiff >= 0 ? '+' : ''}${shoulderDiff.toFixed(1)}°)</small>`;
+                } else {
+                    this.elements.headAngle.textContent = postureData.headForwardAngle.toFixed(1) + '°';
+                    this.elements.neckAngle.textContent = postureData.neckAngle.toFixed(1) + '°';
+                    this.elements.shoulderAlignment.textContent = postureData.shoulderAlignment.toFixed(1) + '°';
+                }
+
+                this.elements.confidence.textContent = postureData.confidence.toFixed(1) + '%';
+
+                // Update status color
+                if (postureData.isGoodPosture) {
+                    this.elements.status.className = 'status good-posture';
+                    const statusText = this.isCalibrated ? 'Good Posture ✅ (Calibrated)' : 'Good Posture ✅ (Default)';
+                    this.elements.postureStatus.textContent = statusText;
+                } else {
+                    this.elements.status.className = 'status bad-posture';
+                    const statusText = this.isCalibrated ? 'Poor Posture ⚠️ (Calibrated)' : 'Poor Posture ⚠️ (Default)';
+                    this.elements.postureStatus.textContent = statusText;
+                }
+            }
+
+            resetUI() {
+                this.elements.headAngle.textContent = '--°';
+                this.elements.neckAngle.textContent = '--°';
+                this.elements.shoulderAlignment.textContent = '--°';
+                this.elements.confidence.textContent = '--%';
+                this.elements.status.className = 'status';
+                this.elements.postureStatus.textContent = 'No Pose Detected';
+            }
+
+            checkPostureViolation(postureData) {
+                if (!postureData) return;
+
+                if (!postureData.isGoodPosture) {
+                    if (!this.lastPostureViolation) {
+                        this.lastPostureViolation = Date.now();
+                    }
+
+                    const violationDuration = Date.now() - this.lastPostureViolation;
+
+                    if (violationDuration >= this.thresholds.alertDelay && !this.alertTimeout) {
+                        this.showAlert(postureData);
+                        this.alertTimeout = setTimeout(() => {
+                            this.alertTimeout = null;
+                        }, 5000); // Prevent spam alerts
+                    }
+                } else {
+                    this.lastPostureViolation = null;
+                    this.hideAlert();
+                }
+            }
+
+            showAlert(postureData) {
+                let message = 'Please correct your posture! Issues detected: ';
+                const issues = [];
+
+                if (this.isCalibrated && this.calibratedPosture) {
+                    // Check deviations from calibrated baseline
+                    const headDiff = Math.abs(postureData.headForwardAngle - this.calibratedPosture.headForwardAngle);
+                    const neckDiff = Math.abs(postureData.neckAngle - this.calibratedPosture.neckAngle);
+                    const shoulderDiff = Math.abs(postureData.shoulderAlignment - this.calibratedPosture.shoulderAlignment);
+
+                    if (headDiff > this.tolerances.headAngle) {
+                        issues.push(`head position (${headDiff.toFixed(1)}° from baseline)`);
+                    }
+                    if (neckDiff > this.tolerances.neckAngle) {
+                        issues.push(`neck angle (${neckDiff.toFixed(1)}° from baseline)`);
+                    }
+                    if (shoulderDiff > this.tolerances.shoulderAlignment) {
+                        issues.push(`shoulder alignment (${shoulderDiff.toFixed(1)}° from baseline)`);
+                    }
+                } else {
+                    // Use default threshold checking
+                    if (postureData.headForwardAngle > this.thresholds.headAngle) {
+                        issues.push('head too forward');
+                    }
+                    if (postureData.neckAngle > this.thresholds.neckAngle) {
+                        issues.push('neck angle poor');
+                    }
+                    if (postureData.shoulderAlignment > this.thresholds.shoulderAlignment) {
+                        issues.push('shoulders misaligned');
+                    }
+                }
+
+                message += issues.join(', ');
+
+                this.elements.alertMessage.textContent = message;
+                this.elements.alert.classList.add('show');
+                this.elements.lastAlert.textContent = new Date().toLocaleTimeString();
+
+                // Play alert sound (optional)
+                this.playAlertSound();
+
+                console.log('Posture alert:', message);
+            }
+
+            hideAlert() {
+                this.elements.alert.classList.remove('show');
+            }
+
+            updateCalibrationDisplay() {
+                const calibrateBtn = this.elements.calibrateBtn;
+                const calibrationInfo = this.elements.calibrationInfo;
+
+                if (this.isCalibrated && this.calibratedPosture) {
+                    calibrateBtn.textContent = 'Recalibrate Good Posture';
+                    calibrateBtn.style.background = '#4a6a8a';
+
+                    calibrationInfo.innerHTML = `
+                        ✅ <strong>Calibrated</strong><br>
+                        Baseline: Head ${this.calibratedPosture.headForwardAngle.toFixed(1)}°, 
+                        Neck ${this.calibratedPosture.neckAngle.toFixed(1)}°, 
+                        Shoulders ${this.calibratedPosture.shoulderAlignment.toFixed(1)}°<br>
+                        Tolerance: ±${this.tolerances.headAngle}°, ±${this.tolerances.neckAngle}°, ±${this.tolerances.shoulderAlignment}°
+                    `;
+                } else {
+                    calibrateBtn.textContent = 'Calibrate Good Posture';
+                    calibrateBtn.style.background = '#4a8a4a';
+                    calibrationInfo.textContent = '❌ Not calibrated - using default thresholds';
+                }
+            }
+
+            playAlertSound() {
+                // Create a simple beep sound
+                const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                const oscillator = audioContext.createOscillator();
+                const gainNode = audioContext.createGain();
+
+                oscillator.connect(gainNode);
+                gainNode.connect(audioContext.destination);
+
+                oscillator.frequency.value = 800;
+                oscillator.type = 'sine';
+
+                gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.5);
+
+                oscillator.start(audioContext.currentTime);
+                oscillator.stop(audioContext.currentTime + 0.5);
+            }
+        }
+
+        // Initialize the posture detector when the page loads
+        window.addEventListener('load', () => {
+            new PostureDetector();
+        });
+    </script>
+</body>
+
+</html>
